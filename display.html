@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&family=Noto+Serif+TC:wght@700;900&display=swap">
-  <link rel="stylesheet" href="assets/style.css?v=20">
+  <link rel="stylesheet" href="assets/style.css?v=21">
 </head>
 <body>
   <main class="display">
@@ -910,8 +910,8 @@
     }
 
     /* ---------- 開票頒獎典禮 ---------- */
-    var CAT_LABEL = { surprise: '最驚喜的禮物', funny: '最搞笑的禮物', want: '最想收到的禮物' };
-    var CAT_EMOJI = { surprise: '🎁', funny: '😂', want: '💝' };
+    var CAT_LABEL = { surprise: '最驚喜的禮物', want: '最想收到的禮物' };
+    var CAT_EMOJI = { surprise: '🎁', want: '💝' };
     var awardEl = null, awardTimers = [], awardConfetti = null;
 
     function at(ms, fn) { awardTimers.push(setTimeout(fn, ms)); }

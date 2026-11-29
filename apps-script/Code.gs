@@ -13,8 +13,8 @@ var MAX_NAME = 30;
 var MAX_WORD = 20;
 
 var VOTES_SHEET = 'Votes';
-var VOTE_HEADERS = ['nameKey', 'name', 'surprise', 'funny', 'want', 'updatedAt'];
-var CATS = ['surprise', 'funny', 'want'];      // 最驚喜、最搞笑、最想收到
+var VOTE_HEADERS = ['nameKey', 'name', 'surprise', 'want', 'updatedAt'];
+var CATS = ['surprise', 'want'];      // 最驚喜、最想收到
 var MAX_PICKS = 3;                             // 每個獎項最多選幾份
 
 /* ---------- 入口 ---------- */
@@ -157,7 +157,7 @@ function voteSummary_() {
     voterCount: votes.length,
     tallies: tallies,
     voters: votes.map(function (v) {
-      return { name: v.name, surprise: v.surprise, funny: v.funny, want: v.want, updatedAt: v.updatedAt };
+      return { name: v.name, surprise: v.surprise, want: v.want, updatedAt: v.updatedAt };
     })
   };
 }
@@ -218,8 +218,8 @@ function readVotes_() {
     .map(function (r) {
       return {
         nameKey: String(r[0]), name: String(r[1]),
-        surprise: split(r[2]), funny: split(r[3]), want: split(r[4]),
-        updatedAt: r[5] instanceof Date ? r[5].toISOString() : String(r[5])
+        surprise: split(r[2]), want: split(r[3]),
+        updatedAt: r[4] instanceof Date ? r[4].toISOString() : String(r[4])
       };
     });
 }
@@ -246,7 +246,10 @@ function votesSheet_() {
     sheet.getRange(1, 1, 1, VOTE_HEADERS.length).setValues([VOTE_HEADERS]);
     sheet.setFrozenRows(1);
     // 存成純文字，避免「3,7」被試算表當成數字
-    sheet.getRange('C:E').setNumberFormat('@');
+    sheet.getRange('C:D').setNumberFormat('@');
+  } else if (String(sheet.getRange(1, 4).getValue()) === 'funny') {
+    // 舊版有「最搞笑」欄（D 欄），直接刪掉，其他欄位往左移
+    sheet.deleteColumn(4);
   }
   return sheet;
 }

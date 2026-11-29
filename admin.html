@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&family=Noto+Serif+TC:wght@700;900&display=swap">
-  <link rel="stylesheet" href="assets/style.css?v=20">
+  <link rel="stylesheet" href="assets/style.css?v=21">
 </head>
 <body>
   <main class="admin">
@@ -264,7 +264,6 @@
     /* ---------- 投票 ---------- */
     var CATS = [
       { key: 'surprise', label: '🎁 最驚喜的禮物' },
-      { key: 'funny', label: '😂 最搞笑的禮物' },
       { key: 'want', label: '💝 最想收到的禮物' }
     ];
     var votingOpen = false;
@@ -309,9 +308,9 @@
       CATS.forEach(function (c) { (votes.tallies[c.key] || []).forEach(function (t) { giftName[t.id] = t.name; }); });
       var fmt = function (ids) { return ids.map(function (id) { return '#' + id + (giftName[id] ? ' ' + escapeHtml(giftName[id]) : ''); }).join('、'); };
       $('voters').innerHTML = votes.voters.length
-        ? '<table><thead><tr><th>投票者</th><th>最驚喜</th><th>最搞笑</th><th>最想收到</th></tr></thead><tbody>' +
+        ? '<table><thead><tr><th>投票者</th><th>最驚喜</th><th>最想收到</th></tr></thead><tbody>' +
           votes.voters.map(function (v) {
-            return '<tr><td><b>' + escapeHtml(v.name) + '</b></td><td>' + fmt(v.surprise) + '</td><td>' + fmt(v.funny) + '</td><td>' + fmt(v.want) + '</td></tr>';
+            return '<tr><td><b>' + escapeHtml(v.name) + '</b></td><td>' + fmt(v.surprise) + '</td><td>' + fmt(v.want) + '</td></tr>';
           }).join('') + '</tbody></table>'
         : '<p style="color:var(--muted)">還沒有人投票</p>';
       $('votersBox').querySelector('summary').textContent = '投票名單（' + votes.voters.length + ' 人）';

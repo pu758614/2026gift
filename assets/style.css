@@ -629,7 +629,7 @@ td.actions button + button { margin-left: 6px; }
 .vote-status::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: #9a9187; }
 .vote-status.open { color: var(--leaf); }
 .vote-status.open::before { background: #3fae5f; box-shadow: 0 0 0 4px rgba(63, 174, 95, .2); animation: twinkle 1.4s infinite; }
-.tally-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin: 6px 0 12px; }
+.tally-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin: 6px 0 12px; }
 .tally {
   background: #fffdf8; border-radius: 12px; padding: 12px 14px;
   box-shadow: inset 0 0 0 1px var(--paper-line);

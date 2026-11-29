@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&family=Noto+Serif+TC:wght@700;900&display=swap">
-  <link rel="stylesheet" href="assets/style.css?v=20">
+  <link rel="stylesheet" href="assets/style.css?v=21">
 </head>
 <body>
   <main class="form-wrap vote-wrap">
@@ -50,14 +50,13 @@
   <script>
     var CATS = [
       { key: 'surprise', label: '🎁 最驚喜的禮物' },
-      { key: 'funny', label: '😂 最搞笑的禮物' },
       { key: 'want', label: '💝 最想收到的禮物' }
     ];
     var MAX = 3;
     var $ = function (id) { return document.getElementById(id); };
 
     var gifts = [];
-    var picks = { surprise: [], funny: [], want: [] };
+    var picks = { surprise: [], want: [] };
     var open = null;
     var round = 0;           // 投票回合（後台清空投票後會變）
     var view = 'closed';     // closed | form | done
@@ -177,7 +176,7 @@
         // 投票被清空過：之前記住的投票作廢
         if (saved && (saved.round || 0) !== (data.round || 0)) {
           saved = null;
-          picks = { surprise: [], funny: [], want: [] };
+          picks = { surprise: [], want: [] };
           try { localStorage.removeItem('vote_saved'); } catch (e) {}
           if (view === 'done') view = 'closed';
         }
