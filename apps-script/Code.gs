@@ -8,7 +8,8 @@
 
 var GIFTS_SHEET = 'Gifts';
 var STATE_SHEET = 'State';
-var HEADERS = ['id', 'name', 'w1', 'w2', 'w3', 'fakeIndex', 'createdAt', 'revealed'];
+var HEADERS = ['id', 'name', 'w1', 'w2', 'w3', 'fakeIndex', 'createdAt', 'revealed', 'item'];
+var MAX_ITEM = 30;
 var MAX_NAME = 30;
 var MAX_WORD = 20;
 
@@ -17,12 +18,15 @@ var VOTE_HEADERS = ['nameKey', 'name', 'surprise', 'want', 'updatedAt'];
 var CATS = ['surprise', 'want'];      // 最驚喜、最想收到
 var MAX_PICKS = 3;                             // 每個獎項最多選幾份
 
+var CACHE_VER_KEY = 'publicVer';
+var CACHE_SEC = 20;                            // 直接在試算表手動改資料時，最慢這麼久後生效
+
 /* ---------- 入口 ---------- */
 
 function doGet(e) {
   var action = (e && e.parameter && e.parameter.action) || 'public';
   try {
-    if (action === 'public') return json_(publicData_());
+    if (action === 'public') return text_(cachedPublic_());
     if (action === 'voteOptions') return json_(voteOptions_());
     return json_({ ok: false, error: '未知的動作' });
   } catch (err) {
@@ -64,7 +68,7 @@ function doPost(e) {
         return json_(withLock_(function () { return deleteGift_(body.id); }));
       case 'reveal':
         checkPassword_(body.password);
-        return json_(withLock_(function () { return revealGift_(body.id); }));
+        return json_(withLock_(function () { return revealGift_(body.id, body.signalId); }));
       case 'reset':
         checkPassword_(body.password);
         return json_(withLock_(resetAll_));
@@ -102,6 +106,27 @@ function publicData_() {
   };
 }
 
+/* ---------- 快取 ---------- */
+
+// 快取的 key 帶版本號，每次寫入資料就換新版本。
+// 這樣寫入前就開始讀取的請求，即使比較晚才存進快取，也只會存到舊版本，不會蓋掉新資料。
+function cachedPublic_() {
+  var cache = CacheService.getScriptCache();
+  var ver = cache.get(CACHE_VER_KEY) || newCacheVersion_();
+  var key = 'public:' + ver;
+  var hit = cache.get(key);
+  if (hit) return hit;
+  var text = JSON.stringify(publicData_());
+  try { cache.put(key, text, CACHE_SEC); } catch (e) {}   // 超過快取大小上限就不快取
+  return text;
+}
+
+function newCacheVersion_() {
+  var ver = Utilities.getUuid();
+  CacheService.getScriptCache().put(CACHE_VER_KEY, ver, 21600);
+  return ver;
+}
+
 /* ---------- 投票 ---------- */
 
 function voteOptions_() {
@@ -109,7 +134,7 @@ function voteOptions_() {
   var round = state.voteRound || 0;
   if (!state.votingOpen) return { ok: true, open: false, round: round, gifts: [] };
   var gifts = readGifts_().map(function (g) {
-    return { id: g.id, name: g.name, words: g.words, fakeIndex: g.fakeIndex };
+    return { id: g.id, name: g.name, item: g.item, words: g.words, fakeIndex: g.fakeIndex };
   });
   return { ok: true, open: true, round: round, gifts: gifts };
 }
@@ -170,7 +195,7 @@ function tally_(cat, votes, gifts) {
   return gifts
     .filter(function (g) { return count[g.id] > 0; })
     .map(function (g) {
-      return { id: g.id, name: g.name, words: g.words, fakeIndex: g.fakeIndex, votes: count[g.id] };
+      return { id: g.id, name: g.name, item: g.item, words: g.words, fakeIndex: g.fakeIndex, votes: count[g.id] };
     })
     .sort(function (a, b) { return b.votes - a.votes || a.id - b.id; });
 }
@@ -258,6 +283,7 @@ function submit_(body) {
   var name = clean_(body.name, MAX_NAME);
   var words = (body.words || []).map(function (w) { return clean_(w, MAX_WORD); });
   var fakeIndex = Number(body.fakeIndex);
+  var item = clean_(body.item, MAX_ITEM);      // 禮物名稱：只在投票、開票和後台顯示
 
   if (!name) throw new Error('請填寫姓名');
   if (words.length !== 3 || words.some(function (w) { return !w; })) throw new Error('請填寫三個特徵');
@@ -270,13 +296,15 @@ function submit_(body) {
 
   return withLock_(function () {
     var sheet = giftsSheet_();
+    // 舊的試算表沒有禮物名稱欄，補上標題
+    if (!sheet.getRange(1, HEADERS.length).getValue()) sheet.getRange(1, HEADERS.length).setValue('item');
     var last = sheet.getLastRow();
     var nextId = 1;
     if (last >= 2) {
       var ids = sheet.getRange(2, 1, last - 1, 1).getValues();
       ids.forEach(function (r) { if (Number(r[0]) >= nextId) nextId = Number(r[0]) + 1; });
     }
-    sheet.appendRow([nextId, name, shuffled[0], shuffled[1], shuffled[2], newFake, new Date().toISOString(), false]);
+    sheet.appendRow([nextId, name, shuffled[0], shuffled[1], shuffled[2], newFake, new Date().toISOString(), false, item]);
     return { ok: true, id: nextId };
   });
 }
@@ -291,12 +319,13 @@ function deleteGift_(id) {
   return { ok: true };
 }
 
-function revealGift_(id) {
+function revealGift_(id, signalId) {
   var sheet = giftsSheet_();
   var row = findRow_(sheet, id);
   if (!row) throw new Error('找不到這筆資料');
   sheet.getRange(row, 8).setValue(true);
-  writeState_({ revealId: Number(id), revealAt: Date.now() });
+  // revealSignal：後台已用即時通知播過的那一次，大螢幕輪詢到時不再重播
+  writeState_({ revealId: Number(id), revealAt: Date.now(), revealSignal: clean_(signalId, 40) });
   return { ok: true };
 }
 
@@ -309,13 +338,20 @@ function resetAll_() {
   return { ok: true };
 }
 
-/** 大螢幕顯示設定：模式（all / carousel）與動態展示速度（1～10） */
+/** 大螢幕顯示設定：模式（all / carousel）、動態展示速度（1～10）、QR code（small / big / hidden） */
 function setDisplay_(body) {
   var patch = {};
   if (body.mode === 'all' || body.mode === 'carousel') patch.displayMode = body.mode;
   if (body.speed != null) {
     var s = Math.round(Number(body.speed));
     if (s >= 1 && s <= 10) patch.speed = s;
+  }
+  // 後台已用即時通知套用過的那一次，大螢幕輪詢到時不再重複套用
+  if (patch.displayMode || patch.speed) patch.displaySignal = clean_(body.signalId, 40);
+  if (['small', 'big', 'hidden'].indexOf(body.qr) !== -1) {
+    patch.qr = body.qr;
+    // 每按一次換一個編號：大螢幕現場手動改過之後，後台再按同一個大小仍會套用
+    patch.qrSignal = clean_(body.signalId, 40) || String(Date.now());
   }
   if (!Object.keys(patch).length) throw new Error('沒有要更新的設定');
   writeState_(patch);
@@ -338,7 +374,8 @@ function readGifts_() {
         words: [String(r[2]), String(r[3]), String(r[4])],
         fakeIndex: Number(r[5]),
         createdAt: r[6] instanceof Date ? r[6].toISOString() : String(r[6]),
-        revealed: r[7] === true || String(r[7]).toUpperCase() === 'TRUE'
+        revealed: r[7] === true || String(r[7]).toUpperCase() === 'TRUE',
+        item: String(r[8] == null ? '' : r[8])
       };
     })
     .sort(function (a, b) { return a.id - b.id; });
@@ -392,7 +429,17 @@ function checkPassword_(pw) {
 function withLock_(fn) {
   var lock = LockService.getScriptLock();
   lock.waitLock(10000);
-  try { return fn(); } finally { lock.releaseLock(); }
+  try {
+    return fn();
+  } finally {
+    // 所有寫入都經過這裡：先確實寫進試算表，再讓公開資料的快取失效
+    try {
+      SpreadsheetApp.flush();
+      newCacheVersion_();
+    } finally {
+      lock.releaseLock();
+    }
+  }
 }
 
 function clean_(s, max) {
@@ -408,7 +455,11 @@ function shuffle_(arr) {
 }
 
 function json_(obj) {
-  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+  return text_(JSON.stringify(obj));
+}
+
+function text_(json) {
+  return ContentService.createTextOutput(json).setMimeType(ContentService.MimeType.JSON);
 }
 
 /** 在編輯器手動執行一次，可預先建立分頁並觸發授權 */

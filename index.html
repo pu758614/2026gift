@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&family=Noto+Serif+TC:wght@700;900&display=swap">
-  <link rel="stylesheet" href="assets/style.css?v=21">
+  <link rel="stylesheet" href="assets/style.css?v=26">
 </head>
 <body>
   <main class="form-wrap">
@@ -25,6 +25,12 @@
         <div class="group">
           <label class="field" for="name">你的大名</label>
           <input type="text" id="name" maxlength="30" placeholder="例如：王小明" required>
+        </div>
+
+        <div class="group">
+          <label class="field" for="item">我的禮物是</label>
+          <input type="text" id="item" maxlength="30" placeholder="例如：防曬乳" required>
+          <p class="field-hint">投票和開票時大家才看得到</p>
         </div>
 
         <div class="group">
@@ -53,8 +59,9 @@
       <h2>送出成功！</h2>
       <p>你的禮物編號是</p>
       <div class="num" id="doneNum"></div>
+      <p class="remember">📌 <b>請記住你的號碼！</b><br>可以截圖或寫在禮物上</p>
+      <div class="my-gift" id="myGift" hidden></div>
       <p>請看大螢幕，等待交換開始吧！</p>
-      <button type="button" class="ghost" id="againBtn" style="background:#eee;color:#333;margin-top:12px">我要再填一份</button>
     </section>
   </main>
 
@@ -67,24 +74,53 @@
     var formPanel = document.getElementById('formPanel');
     var donePanel = document.getElementById('donePanel');
 
-    function showDone(id) {
+    // 填寫內容記在這支手機上（info = { name, item, words, fake }）
+    function showDone(id, info) {
       document.getElementById('doneNum').textContent = '#' + id;
+      if (!info) { try { info = JSON.parse(localStorage.getItem('gift_submitted_info') || 'null'); } catch (e) {} }
+      var box = document.getElementById('myGift');
+      box.hidden = !info;
+      box.innerHTML = info ? '<h3>你填寫的內容</h3><p>姓名：<b>' + escapeHtml(info.name) + '</b></p>' +
+        (info.item ? '<p>我的禮物是：<b>' + escapeHtml(info.item) + '</b></p>' : '') + '<ul>' +
+        info.words.map(function (w, i) {
+          return i === info.fake ? '<li class="fake"><s>' + escapeHtml(w) + '</s><span>假的</span></li>' : '<li>' + escapeHtml(w) + '</li>';
+        }).join('') + '</ul>' : '';
       formPanel.hidden = true;
       donePanel.hidden = false;
     }
 
-    try {
-      var saved = localStorage.getItem('gift_submitted_id');
-      if (saved) showDone(saved);
-    } catch (e) {}
+    function stored(key) {
+      try { return localStorage.getItem(key); } catch (e) { return null; }
+    }
+    // 比對用：和後端一樣整理空白；後端會打亂順序，所以排序後再比
+    function wordsKey(words) {
+      return JSON.stringify(words.map(function (w) { return w.replace(/\s+/g, ' ').trim(); }).sort());
+    }
 
-    document.getElementById('againBtn').addEventListener('click', function () {
-      if (!confirm('確定要再填一份嗎？（每個人只要填一次喔）')) return;
-      try { localStorage.removeItem('gift_submitted_id'); } catch (e) {}
-      form.reset();
-      donePanel.hidden = true;
-      formPanel.hidden = false;
-    });
+    // 記住的那份禮物如果已經不在了（全部重置、被刪除，或編號換成別人的），就回到填寫表單
+    async function verifySaved() {
+      var id = stored('gift_submitted_id');
+      if (!id) return;
+      var words = stored('gift_submitted_words');
+      try {
+        var data = await API.get('public');
+        if (stored('gift_submitted_id') !== id) return;
+        var g = (data.gifts || []).find(function (x) { return x.id === Number(id); });
+        if (g && (!words || wordsKey(g.words) === words)) return;
+        try {
+          localStorage.removeItem('gift_submitted_id');
+          localStorage.removeItem('gift_submitted_words');
+          localStorage.removeItem('gift_submitted_info');
+        } catch (e) {}
+        form.reset();
+        donePanel.hidden = true;
+        formPanel.hidden = false;
+      } catch (e) {}     // 連不上時保留原本的編號
+    }
+
+    if (stored('gift_submitted_id')) showDone(stored('gift_submitted_id'));
+    verifySaved();
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) verifySaved(); });
 
     // 使用者修改後清掉舊的錯誤訊息
     form.addEventListener('input', function () { err.textContent = ''; });
@@ -97,7 +133,9 @@
       var words = Array.prototype.map.call(document.querySelectorAll('.word'), function (i) { return i.value.trim(); });
       var fake = form.querySelector('input[name=fake]:checked');
 
+      var item = document.getElementById('item').value.trim();
       if (!name) return (err.textContent = '請填寫你的大名');
+      if (!item) return (err.textContent = '請填寫你的禮物是什麼');
       if (words.some(function (w) { return !w; })) return (err.textContent = '請填滿三個特徵');
       if (new Set(words).size < 3) return (err.textContent = '三個特徵不能重複');
       if (!fake) return (err.textContent = '請勾選哪一個是假的');
@@ -105,9 +143,14 @@
       btn.disabled = true;
       btn.textContent = '送出中…';
       try {
-        var res = await API.post({ action: 'submit', name: name, words: words, fakeIndex: Number(fake.value) });
-        try { localStorage.setItem('gift_submitted_id', res.id); } catch (e) {}
-        showDone(res.id);
+        var info = { name: name, item: item, words: words, fake: Number(fake.value) };
+        var res = await API.post({ action: 'submit', name: name, item: item, words: words, fakeIndex: info.fake });
+        try {
+          localStorage.setItem('gift_submitted_id', res.id);
+          localStorage.setItem('gift_submitted_words', wordsKey(words));
+          localStorage.setItem('gift_submitted_info', JSON.stringify(info));
+        } catch (e) {}
+        showDone(res.id, info);
       } catch (ex) {
         err.textContent = ex.message;
       } finally {

@@ -200,6 +200,16 @@ input:focus { outline: none; border-color: var(--gold); box-shadow: 0 0 0 3px rg
 .success .big { font-size: 56px; }
 .success h2 { margin: 8px 0; color: var(--berry); }
 .success .num { font-family: var(--serif); font-size: 44px; font-weight: 900; color: var(--berry); }
+.success .remember { margin: 6px auto 16px; max-width: 280px; padding: 12px 16px; border: 2px dashed var(--berry); border-radius: 12px; background: rgba(155, 44, 47, .07); line-height: 1.7; }
+.success .remember b { font-size: 19px; color: var(--berry); }
+.success .my-gift { margin: 0 auto 16px; max-width: 280px; padding: 12px 16px; border: 1px solid rgba(180, 138, 58, .4); border-radius: 12px; background: rgba(255, 255, 255, .55); text-align: left; overflow-wrap: anywhere; }
+.success .my-gift[hidden] { display: none; }
+.success .my-gift h3 { margin: 0 0 6px; font-size: 15px; color: var(--berry); text-align: center; }
+.success .my-gift p { margin: 6px 0; }
+.success .my-gift ul { margin: 0; padding: 0; list-style: none; }
+.success .my-gift li { padding: 6px 0; border-top: 1px dashed rgba(180, 138, 58, .4); }
+.success .my-gift li.fake s { opacity: .65; }
+.success .my-gift li.fake span { margin-left: 8px; padding: 1px 8px; border-radius: 6px; background: var(--berry); color: #fff; font-size: 12px; }
 
 /* ---------- 大螢幕 ---------- */
 .display { padding: 34px 28px 24px; min-height: 100vh; display: flex; flex-direction: column; }
@@ -557,6 +567,13 @@ td.actions button + button { margin-left: 6px; }
   td.actions button + button { margin-left: 0; }
 }
 
+/* 後台：公佈後浮出的「關閉大螢幕畫面」按鈕 */
+.close-fab { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 40; white-space: nowrap; box-shadow: 0 6px 20px rgba(0, 0, 0, .45); }
+.close-fab[hidden] { display: none; }
+.close-fab:active { transform: translateX(-50%) translateY(1px); }
+body.has-fab .admin { padding-bottom: 100px; }
+body.has-fab .toast { bottom: 92px; }
+
 .toast {
   position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
   background: rgba(30, 22, 14, .92); color: var(--gold-light); padding: 10px 18px; border-radius: 10px;
@@ -778,5 +795,13 @@ td.actions button + button { margin-left: 6px; }
 }
 @keyframes drum-pulse { from { opacity: .45; transform: scale(.97); } to { opacity: 1; transform: scale(1.03); } }
 
-/* 音效按鈕 */
-#soundBtn.on { box-shadow: inset 0 0 0 1.5px var(--gold); color: var(--gold-light); }
+/* 禮物名稱 */
+.field-hint { margin: 6px 0 0; font-size: 13px; color: var(--muted); }
+.vote-opt .item { font-size: 17px; font-weight: 700; color: var(--berry); margin: 2px 0; overflow-wrap: anywhere; }
+.item-name { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.award-card .item { font-weight: 900; font-size: 1.15em; margin: 4px 0; overflow-wrap: anywhere; }
+
+/* 大螢幕：音效尚未解鎖時的提示 */
+.sound-hint { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 120; white-space: nowrap; }
+.sound-hint[hidden] { display: none; }
+.sound-hint:active { transform: translateX(-50%) translateY(1px); }

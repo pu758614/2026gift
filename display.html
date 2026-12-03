@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&family=Noto+Serif+TC:wght@700;900&display=swap">
-  <link rel="stylesheet" href="assets/style.css?v=21">
+  <link rel="stylesheet" href="assets/style.css?v=26">
 </head>
 <body>
   <main class="display">
@@ -16,7 +16,6 @@
       <span class="count" id="count"></span>
       <div class="toolbar">
         <!-- 顯示模式與速度改由管理後台設定 -->
-        <button class="small ghost" id="soundBtn" title="開票音效（瀏覽器規定要先點一下才能出聲）">🔇 音效</button>
         <button class="small ghost" id="qrBtn" title="快捷鍵 Q">QR code</button>
         <button class="small ghost" id="fsBtn" title="快捷鍵 F">全螢幕</button>
       </div>
@@ -36,10 +35,14 @@
   </div>
 
   <div class="status-dot" id="status"></div>
+  <button class="small gold sound-hint" id="soundHint" hidden>🔈 點一下畫面啟用音效</button>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
   <script src="assets/config.js"></script>
   <script src="assets/api.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+  <script src="assets/realtime.js"></script>
   <script>
     var cfg = window.APP_CONFIG;
     var gifts = [];
@@ -82,6 +85,15 @@
     }
     function cycleQr() { qrState = (qrState + 1) % 3; drawQr(); if (typeof fitGrid === 'function') fitGrid(); }
     drawQr();
+    var QR_STATES = { small: 0, big: 1, hidden: 2 };
+    var lastQrSignal = null;
+    function setQr(name) {
+      var n = QR_STATES[name];
+      if (n === undefined || n === qrState) return;
+      qrState = n;
+      drawQr();
+      if (typeof fitGrid === 'function') fitGrid();
+    }
     qrBox.addEventListener('click', cycleQr);
     document.getElementById('qrBtn').addEventListener('click', cycleQr);
 
@@ -683,9 +695,17 @@
 
     // 套用後台的顯示設定；只在後台改變時才套用，所以現場按 A / C 臨時切換仍有效
     function applyDisplaySettings(st, instant) {
+      // QR 大小：後台每按一次編號就會變；已經由即時通知套用過的不再套用
+      if (st.qrSignal && st.qrSignal !== lastQrSignal) {
+        lastQrSignal = st.qrSignal;
+        if (redoSettings || !played[st.qrSignal]) setQr(st.qr);
+      }
       var sig = (st.displayMode || '') + '|' + (st.speed || '');
+      var redo = redoSettings;
+      redoSettings = false;
       if (sig === lastDisplaySig) return;
       lastDisplaySig = sig;
+      if (!redo && st.displaySignal && played[st.displaySignal]) return;   // 即時通知已經套用過
       if (st.speed) setSpeed(st.speed);
       if ((st.displayMode === 'all' || st.displayMode === 'carousel') && st.displayMode !== mode) {
         if (instant) setMode(st.displayMode); else switchMode(st.displayMode);   // 剛打開頁面時直接切，不播動畫
@@ -715,7 +735,6 @@
 
     /* ---------- 公佈動畫 ---------- */
     var overlay = null;
-    var closeTimer = null;
     var confettiStop = null;
 
     function showReveal(g) {
@@ -740,11 +759,9 @@
       setTimeout(function () {
         if (overlay) confettiStop = confetti(overlay.querySelector('canvas'));
       }, 3000);
-      closeTimer = setTimeout(closeReveal, 12000);
     }
 
     function closeReveal() {
-      clearTimeout(closeTimer);
       if (confettiStop) { confettiStop(); confettiStop = null; }
       if (overlay) { overlay.remove(); overlay = null; }
       revealOpen = false;
@@ -780,9 +797,9 @@
     }
 
     /* ---------- 音效：Web Audio 即時合成，不需要音檔 ---------- */
-    var actx = null, soundOn = false, noiseBuf = null, bus = null;
-    var soundBtn = document.getElementById('soundBtn');
-    try { soundOn = localStorage.getItem('display_sound') === '1'; } catch (e) {}
+    // 音效一律開啟
+    var actx = null, noiseBuf = null, bus = null;
+    var soundHint = document.getElementById('soundHint');
 
     function ensureAudio() {
       if (!actx) {
@@ -797,31 +814,20 @@
       return actx;
     }
     function soundReady() {
-      var ok = !!(soundOn && actx && actx.state === 'running');
+      var ok = !!(actx && actx.state === 'running');
       if (ok && !bus) newBus();
       return ok;
     }
-    function updateSoundBtn() {
-      var on = soundOn && actx && actx.state === 'running';
-      soundBtn.textContent = on ? '🔊 音效' : '🔇 音效';
-      soundBtn.classList.toggle('on', !!on);
+    // 瀏覽器規定網頁要先被點過（或按過鍵）才能出聲：還不能出聲時顯示提示
+    function updateSoundHint() {
+      soundHint.hidden = !!(actx && actx.state === 'running');
     }
-    soundBtn.addEventListener('click', function (e) {
-      e.stopPropagation();
-      soundOn = !soundOn;
-      try { localStorage.setItem('display_sound', soundOn ? '1' : '0'); } catch (err) {}
-      if (soundOn && ensureAudio()) {
-        actx.resume().then(function () { updateSoundBtn(); newBus(); brass([523, 659, 784], actx.currentTime + .05, .35, .12); });
-      }
-      updateSoundBtn();
-    });
-    // 之前開過音效：畫面上任何一次點擊或按鍵就自動啟用（瀏覽器規定）
-    ['click', 'keydown'].forEach(function (ev) {
-      document.addEventListener(ev, function () {
-        if (soundOn && ensureAudio()) actx.resume().then(updateSoundBtn);
-      });
-    });
-    updateSoundBtn();
+    function unlockAudio() {
+      if (ensureAudio()) actx.resume().then(updateSoundHint);
+    }
+    ['click', 'keydown'].forEach(function (ev) { document.addEventListener(ev, unlockAudio); });
+    // 瀏覽器允許自動播放時，打開頁面就直接可以出聲
+    if (ensureAudio()) { actx.onstatechange = updateSoundHint; updateSoundHint(); }
 
     // 每場開票一條總線，關閉時整條靜音，排程中的聲音也一起停
     function newBus() {
@@ -923,6 +929,7 @@
       return '<div class="award-card">' +
         '<div class="nm">' + escapeHtml(w.name) + '</div>' +
         '<div class="id">禮物 #' + w.id + '</div>' +
+        (w.item ? '<div class="item">' + escapeHtml(w.item) + '</div>' : '') +
         '<div class="ws">' + words + '</div>' +
         '<span class="votes"><b data-n="' + w.votes + '">0</b> 票</span></div>';
     }
@@ -1019,17 +1026,80 @@
       if (awardEl) { awardEl.remove(); awardEl = null; revealOpen = false; }
     }
 
+    /* ---------- 即時公佈（Firebase） ---------- */
+    var serverGifts = [];       // 後端最後回傳的資料
+    var instant = {};           // 已即時公佈、後端還沒跟上的禮物：id → { signal, gift, until }
+    var played = {};            // 已經播過的通知編號
+    var INSTANT_MS = 60000;     // 後端超過這麼久都沒跟上，就以後端資料為準
+    var displaySignal = null;   // 最後一次即時顯示設定的通知編號
+    var redoSettings = false;   // 撤回後，下一次輪詢不管有沒有套用過都重新套用
+    var votingHold = null;      // 已即時開關投票、後端還沒跟上：{ signal, open, until }
+    var serverVoting = false;   // 後端最後回傳的投票狀態
+
+    function applyVoting() {
+      if (votingHold && (votingHold.open === serverVoting || Date.now() > votingHold.until)) votingHold = null;
+      var open = votingHold ? votingHold.open : serverVoting;
+      if (open !== votingOpen) { votingOpen = open; drawQr(); }
+    }
+
+    // 把即時公佈的結果疊在後端資料上，避免卡片又被舊資料蓋回未公佈
+    function withInstant(list) {
+      return list.map(function (g) {
+        var p = instant[g.id];
+        if (!p) return g;
+        var same = JSON.stringify(g.words) === JSON.stringify(p.gift.words);
+        if (g.revealed || !same || Date.now() > p.until) { delete instant[g.id]; return g; }
+        return Object.assign({}, g, { revealed: true, name: p.gift.name, fakeIndex: p.gift.fakeIndex });
+      });
+    }
+
+    function onSignal(s) {
+      if (s.type === 'reveal' && s.gift && s.gift.words) {
+        if (played[s.id]) return;
+        played[s.id] = true;
+        instant[s.gift.id] = { signal: s.id, gift: s.gift, until: Date.now() + INSTANT_MS };
+        gifts = withInstant(serverGifts);
+        render(false);
+        showReveal(s.gift);
+      } else if (s.type === 'close') {
+        closeAward();
+        closeReveal();
+      } else if (s.type === 'display') {
+        played[s.id] = true;
+        displaySignal = s.id;
+        if (s.speed) setSpeed(s.speed);
+        if (s.mode === 'all' || s.mode === 'carousel') switchMode(s.mode);
+        if (s.qr) setQr(s.qr);
+      } else if (s.type === 'voting') {
+        votingHold = { signal: s.id, open: !!s.open, until: Date.now() + 30000 };
+        applyVoting();
+      } else if (s.type === 'cancel' || s.type === 'clear') {
+        // cancel：後端寫入失敗，撤回那一次；clear：全部重置
+        Object.keys(instant).forEach(function (id) {
+          if (s.type === 'clear' || instant[id].signal === s.target) delete instant[id];
+        });
+        // 顯示設定沒存成功：下一次輪詢重新套用後端的設定
+        if (s.type === 'cancel' && s.target === displaySignal) { lastDisplaySig = lastQrSignal = null; redoSettings = true; }
+        if (votingHold && (s.type === 'clear' || votingHold.signal === s.target)) votingHold = null;
+        applyVoting();
+        if (s.type === 'clear') closeReveal();
+        gifts = withInstant(serverGifts);
+        render(false);
+      }
+    }
+
     /* ---------- 輪詢 ---------- */
     async function poll() {
       try {
         var data = await API.get('public');
-        gifts = data.gifts || [];
+        serverGifts = data.gifts || [];
+        gifts = withInstant(serverGifts);
         var st = data.state || {};
         var revealAt = Number(st.revealAt) || 0;
         var resetAt = Number(st.resetAt) || 0;
         var resultAt = Number(st.resultAt) || 0;
-        var vOpen = !!(data.voting && data.voting.open);
-        if (vOpen !== votingOpen) { votingOpen = vOpen; drawQr(); }
+        serverVoting = !!(data.voting && data.voting.open);
+        applyVoting();
         // 只有 resetAt 變大才算重置（舊版後端公佈時會把 resetAt 洗掉，不能誤判成重置）
         if (resetAt > lastResetAt) { if (!firstLoad) seen.clear(); lastResetAt = resetAt; }
         if (firstLoad) {
@@ -1046,7 +1116,10 @@
           if (revealAt > lastRevealAt) {
             lastRevealAt = revealAt;
             var g = gifts.find(function (x) { return x.id === st.revealId; });
-            if (g && g.revealed) showReveal(g);
+            if (g && g.revealed && !played[st.revealSignal]) {
+              if (st.revealSignal) played[st.revealSignal] = true;
+              showReveal(g);
+            }
           }
           if (resultAt > lastResultAt) {
             lastResultAt = resultAt;
@@ -1065,6 +1138,7 @@
 
     setMode(mode);
     poll();
+    RT.listen(onSignal);
 
     // 網路字型載入後字寬會變，重新排版一次避免文字溢出
     if (document.fonts && document.fonts.ready) {

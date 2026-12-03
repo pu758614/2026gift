@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&family=Noto+Serif+TC:wght@700;900&display=swap">
-  <link rel="stylesheet" href="assets/style.css?v=21">
+  <link rel="stylesheet" href="assets/style.css?v=26">
 </head>
 <body>
   <main class="form-wrap vote-wrap">
@@ -26,7 +26,7 @@
         <input type="text" id="name" maxlength="30" placeholder="例如：王小明" autocomplete="name">
       </div>
       <div class="vote-search">
-        <input type="text" id="search" placeholder="🔍 搜尋編號、名字或特徵">
+        <input type="text" id="search" placeholder="🔍 搜尋編號、名字、禮物或特徵">
       </div>
       <div id="cats"></div>
       <div class="vote-bar">
@@ -47,6 +47,9 @@
 
   <script src="assets/config.js"></script>
   <script src="assets/api.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+  <script src="assets/realtime.js"></script>
   <script>
     var CATS = [
       { key: 'surprise', label: '🎁 最驚喜的禮物' },
@@ -86,7 +89,7 @@
         var full = sel.length >= MAX;
         var list = gifts.filter(function (g) {
           if (!q || sel.indexOf(g.id) !== -1) return true;   // 已選的永遠顯示
-          return ('#' + g.id + ' ' + g.name + ' ' + g.words.join(' ')).toLowerCase().indexOf(q) !== -1;
+          return ('#' + g.id + ' ' + g.name + ' ' + (g.item || '') + ' ' + g.words.join(' ')).toLowerCase().indexOf(q) !== -1;
         });
         var opts = list.map(function (g) {
           var on = sel.indexOf(g.id) !== -1;
@@ -94,6 +97,7 @@
             (!on && full ? ' disabled' : '') + '>' +
             '<span class="chk">✓</span>' +
             '<span class="body"><div class="who">' + escapeHtml(g.name) + '<small>#' + g.id + '</small></div>' +
+            (g.item ? '<div class="item">🎁 ' + escapeHtml(g.item) + '</div>' : '') +
             '<div class="ws">' + wordsHtml(g) + '</div></span></button>';
         }).join('') || '<p style="color:var(--muted)">找不到符合的禮物</p>';
         return '<div class="vote-cat"><div class="vote-cat-head"><h2>' + c.label + '</h2>' +
@@ -121,7 +125,7 @@
       $('doneList').innerHTML = CATS.map(function (c) {
         var items = (saved.picks[c.key] || []).map(function (id) {
           var g = giftById(id);
-          return '<div>#' + id + ' ' + (g ? escapeHtml(g.name) + ' 的禮物' : '') + '</div>';
+          return '<div>#' + id + ' ' + (g ? escapeHtml(g.name) + ' 的禮物' + (g.item ? '：' + escapeHtml(g.item) : '') : '') + '</div>';
         }).join('');
         return '<h3>' + c.label + '</h3>' + items;
       }).join('');
@@ -170,9 +174,36 @@
       }
     });
 
+    function showClosed(wasOpen) {
+      var notYet = wasOpen === null || !saved;
+      $('closedTitle').textContent = notYet ? '投票還沒開始' : '投票已經結束';
+      $('closedMsg').textContent = notYet ? '主持人開始投票後，這一頁會自動切換。' : '謝謝參與，請看大螢幕開票！';
+      show('closed');
+    }
+
+    var checkSeq = 0;
+    var closeHold = null;    // 收到「結束投票」通知、後端還沒跟上：{ signal, until }
+
+    // 即時通知：結束投票馬上反映；開始投票要等後端寫完（sync）才拿得到禮物清單
+    function onSignal(s) {
+      if (s.type === 'voting') {
+        closeHold = s.open ? null : { signal: s.id, until: Date.now() + 30000 };
+        if (!s.open) { var was = open; open = false; showClosed(was); }
+      } else if (s.type === 'sync' || s.type === 'clear' || (s.type === 'cancel' && closeHold && closeHold.signal === s.target)) {
+        if (s.type === 'cancel') closeHold = null;
+        setTimeout(check, Math.random() * 1500);   // 錯開大家的查詢，避免同時湧進後端
+      }
+    }
+
     async function check() {
+      var seq = ++checkSeq;
       try {
         var data = await API.get('voteOptions');
+        if (seq !== checkSeq) return;     // 有更新的查詢，丟掉這次的舊結果
+        if (closeHold) {
+          if (data.open && Date.now() < closeHold.until) return;
+          closeHold = null;
+        }
         // 投票被清空過：之前記住的投票作廢
         if (saved && (saved.round || 0) !== (data.round || 0)) {
           saved = null;
@@ -184,9 +215,7 @@
         open = !!data.open;
         round = data.round || 0;
         if (!open) {
-          $('closedTitle').textContent = wasOpen === null || !saved ? '投票還沒開始' : '投票已經結束';
-          $('closedMsg').textContent = wasOpen === null || !saved ? '主持人開始投票後，這一頁會自動切換。' : '謝謝參與，請看大螢幕開票！';
-          show('closed');
+          showClosed(wasOpen);
           return;
         }
         var sig = JSON.stringify(data.gifts);
@@ -209,6 +238,7 @@
 
     check();
     setInterval(check, 5000);
+    RT.listen(onSignal);
   </script>
 </body>
 </html>

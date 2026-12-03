@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&family=Noto+Serif+TC:wght@700;900&display=swap">
-  <link rel="stylesheet" href="assets/style.css?v=21">
+  <link rel="stylesheet" href="assets/style.css?v=26">
 </head>
 <body>
   <main class="admin">
@@ -48,7 +48,16 @@
           <span class="speed-hint">快</span>
           <b id="speedVal">3</b>
         </div>
-        <p class="setting-msg" id="settingsMsg">修改後大螢幕約 3 秒內會跟著切換。</p>
+        <div class="setting-row">
+          <span class="setting-label">QR code</span>
+          <div class="seg" id="qrSeg">
+            <button class="small" data-qr="small">小</button>
+            <button class="small" data-qr="big">放大</button>
+            <button class="small" data-qr="hidden">隱藏</button>
+          </div>
+        </div>
+        <p class="setting-msg" id="rtMsg" hidden></p>
+        <p class="setting-msg" id="settingsMsg">修改後大螢幕幾秒內會跟著切換。</p>
       </section>
 
       <section class="panel settings" id="votePanel">
@@ -82,9 +91,14 @@
       </div>
     </section>
   </main>
+  <button class="small gold close-fab" id="closeScreenBtn" hidden>✖ 關閉大螢幕畫面</button>
 
   <script src="assets/config.js"></script>
   <script src="assets/api.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+  <script src="assets/realtime.js"></script>
   <script>
     var password = '';
     try { password = sessionStorage.getItem('admin_pw') || ''; } catch (e) {}
@@ -121,6 +135,7 @@
     function enter() {
       $('loginPanel').hidden = true;
       $('mainPanel').hidden = false;
+      connectRealtime();
       load();
       clearInterval(refreshTimer);
       refreshTimer = setInterval(function () { if (!busy) load(); }, 5000);
@@ -129,10 +144,49 @@
     function logout() {
       password = '';
       try { sessionStorage.removeItem('admin_pw'); } catch (e) {}
+      RT.signOut();
+      showCloser(false);
       clearInterval(refreshTimer);
       $('mainPanel').hidden = true;
       $('loginPanel').hidden = false;
       $('pw').value = '';
+    }
+
+    /* ---------- 即時公佈 ---------- */
+    function rtStatus(text, bad) {
+      $('rtMsg').hidden = false;
+      $('rtMsg').className = 'setting-msg' + (bad ? ' error' : '');
+      $('rtMsg').textContent = '⚡ 即時公佈：' + text;
+    }
+
+    async function connectRealtime() {
+      var email = APP_CONFIG.FIREBASE_HOST_EMAIL;
+      if (!RT.enabled() || !email) return rtStatus('Firebase 沒有載入或沒有設定，公佈會照原本速度', true);
+      rtStatus('連線中…');
+      try {
+        await RT.signIn(email, password);
+        rtStatus('已啟用');
+      } catch (e) {
+        rtStatus('登入失敗，公佈會照原本速度。請確認 Firebase 專用帳號的密碼和後台密碼相同。（' + (e.code || e.message) + '）', true);
+      }
+    }
+
+    // 先通知大螢幕，同時把公佈寫進試算表
+    function reveal(id) {
+      var g = lastGifts.find(function (x) { return x.id === id; });
+      var payload = { action: 'reveal', id: id };
+      if (g && RT.ready()) {
+        var signalId = payload.signalId = RT.newId();
+        showCloser(true);
+        RT.send({ type: 'reveal', id: signalId, gift: { id: g.id, name: g.name, words: g.words, fakeIndex: g.fakeIndex } })
+          .then(function () { toast('已通知大螢幕，正在存檔…'); })
+          .catch(function (e) { rtStatus(e.message + '，這次會照原本速度', true); });
+      }
+      act(payload, '已公佈禮物 #' + id + '，請看大螢幕！').then(function (ok) {
+        if (ok || !payload.signalId) return;
+        RT.send({ type: 'cancel', id: RT.newId(), target: payload.signalId }).catch(function () {});
+        alert('禮物 #' + id + ' 沒有成功存檔，請再按一次「公佈」。');
+      });
     }
 
     async function load() {
@@ -150,7 +204,9 @@
     }
 
     var lastSig = '';
+    var lastGifts = [];
     function render(gifts, force) {
+      lastGifts = gifts;
       // 資料沒變就不重繪，避免按下按鈕的瞬間表格被換掉
       var sig = JSON.stringify(gifts);
       if (!force && sig === lastSig) return;
@@ -165,7 +221,7 @@
         }).join('');
         return '<tr>' +
           '<td><b>' + g.id + '</b></td>' +
-          '<td>' + escapeHtml(g.name) + '</td>' +
+          '<td>' + escapeHtml(g.name) + (g.item ? '<div class="item-name">🎁 ' + escapeHtml(g.item) + '</div>' : '') + '</td>' +
           '<td>' + words + '</td>' +
           '<td>' + (g.revealed ? '<span class="tag">已公佈</span>' : '') + '</td>' +
           '<td class="actions">' +
@@ -182,10 +238,12 @@
         toast(okMsg);
         lastSig = ''; // 強制重繪，恢復被停用的按鈕
         await load();
+        return true;
       } catch (e) {
         $('err').textContent = e.message;
         lastSig = '';
         load();
+        return false;
       } finally {
         busy = false;
       }
@@ -201,7 +259,7 @@
           : '確定要公佈 #' + id + '（' + b.dataset.name + '）的禮物嗎？\n大螢幕會揭曉送禮者和假的特徵。';
         if (!confirm(q)) return;
         b.disabled = true;
-        act({ action: 'reveal', id: id }, '已公佈禮物 #' + id + '，請看大螢幕！');
+        reveal(id);
       } else if (b.dataset.act === 'delete') {
         if (!confirm('確定要刪除 #' + id + '（' + b.dataset.name + '）嗎？')) return;
         b.disabled = true;
@@ -220,6 +278,7 @@
       document.querySelectorAll('#modeSeg button').forEach(function (b) {
         b.classList.toggle('active', b.dataset.mode === m);
       });
+      markQr(st.qr || 'small');
       $('speedInput').value = s;
       $('speedVal').textContent = s;
       $('speedRow').classList.toggle('dim', m !== 'carousel');
@@ -229,20 +288,64 @@
       settingsBusy = true;
       $('settingsMsg').textContent = '儲存中…';
       $('settingsMsg').className = 'setting-msg';
+      var signalId = null;
+      if (RT.ready()) {
+        // 先讓大螢幕馬上套用，同時寫進試算表
+        signalId = RT.newId();
+        RT.send(Object.assign({ type: 'display', id: signalId }, patch))
+          .catch(function (e) { rtStatus(e.message + '，這次會照原本速度', true); });
+        patch = Object.assign({ signalId: signalId }, patch);
+      }
       try {
         var res = await API.post(Object.assign({ action: 'setDisplay', password: password }, patch));
         settingsBusy = false;
         showSettings(res.state || {});
-        $('settingsMsg').textContent = okMsg + '，大螢幕約 3 秒內會跟著切換。';
+        $('settingsMsg').textContent = okMsg + '，大螢幕幾秒內會跟著切換。';
       } catch (e) {
         settingsBusy = false;
+        // 沒存成功：請大螢幕改回試算表裡的設定
+        if (signalId) RT.send({ type: 'cancel', id: RT.newId(), target: signalId }).catch(function () {});
         $('settingsMsg').className = 'setting-msg error';
-        $('settingsMsg').textContent = e.message === '未知的動作'
+        $('settingsMsg').textContent = e.message === '未知的動作' || (patch.qr && e.message === '沒有要更新的設定')
           ? '後端還是舊版：請把 apps-script/Code.gs 貼到 Apps Script 並「部署 → 管理部署作業 → 新版本」。'
           : e.message;
         load();
       }
     }
+
+    // 公佈或開票後浮在畫面下方，不用捲回最上面；只靠即時通知，不寫試算表
+    function showCloser(on) {
+      $('closeScreenBtn').hidden = !on;
+      document.body.classList.toggle('has-fab', on);
+    }
+    $('closeScreenBtn').addEventListener('click', async function () {
+      var btn = this;
+      if (!RT.ready()) return rtStatus('沒有連上，請在大螢幕上點一下關閉', true);
+      btn.disabled = true;
+      try {
+        await RT.send({ type: 'close', id: RT.newId() });
+        showCloser(false);
+        toast('已關閉大螢幕的畫面');
+      } catch (e) {
+        rtStatus(e.message + '，請再按一次', true);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    function markQr(q) {
+      document.querySelectorAll('#qrSeg button').forEach(function (b) {
+        b.classList.toggle('active', b.dataset.qr === q);
+      });
+    }
+
+    // 已選中的按鈕也可以再按：大螢幕現場手動改過大小時，用來改回來
+    $('qrSeg').addEventListener('click', function (e) {
+      var b = e.target.closest('button[data-qr]');
+      if (!b) return;
+      markQr(b.dataset.qr);
+      saveSettings({ qr: b.dataset.qr }, 'QR code 已設為「' + b.textContent + '」');
+    });
 
     $('modeSeg').addEventListener('click', function (e) {
       var b = e.target.closest('button[data-mode]');
@@ -294,7 +397,7 @@
         var list = votes.tallies[c.key] || [];
         var max = list.length ? list[0].votes : 1;
         var rows = list.slice(0, 10).map(function (t) {
-          return '<li><div class="lbl"><span>#' + t.id + ' ' + escapeHtml(t.name) + '</span><b>' + t.votes + ' 票</b></div>' +
+          return '<li><div class="lbl"><span>#' + t.id + ' ' + escapeHtml(t.name) + (t.item ? '・' + escapeHtml(t.item) : '') + '</span><b>' + t.votes + ' 票</b></div>' +
             '<div class="bar"><i style="width:' + (t.votes / max * 100) + '%"></i></div></li>';
         }).join('');
         var done = !!results[c.key];
@@ -324,11 +427,15 @@
         await API.post(Object.assign({ password: password }, payload));
         $('voteMsg').textContent = okMsg;
         toast(okMsg);
+        // 已寫入完成：請投票頁立刻重新查詢
+        if (RT.ready()) RT.send({ type: 'sync', id: RT.newId() }).catch(function () {});
+        return true;
       } catch (e) {
         $('voteMsg').className = 'setting-msg error';
         $('voteMsg').textContent = e.message === '未知的動作'
           ? '後端還是舊版：請把 apps-script/Code.gs 貼到 Apps Script 並「部署 → 管理部署作業 → 新版本」。'
           : e.message;
+        return false;
       } finally {
         voteBusy = false;
         lastVoteSig = '';
@@ -340,8 +447,18 @@
       if (votingOpen && !confirm('確定要結束投票嗎？結束後大家就不能再投或改票。')) return;
       this.disabled = true;
       var btn = this;
-      voteAct({ action: 'setVoting', open: !votingOpen }, votingOpen ? '投票已結束' : '投票開始！大螢幕 QR code 已換成投票頁')
-        .then(function () { btn.disabled = false; });
+      var next = !votingOpen, signalId = null;
+      if (RT.ready()) {
+        // 先讓大螢幕馬上切換，同時寫進試算表
+        signalId = RT.newId();
+        RT.send({ type: 'voting', id: signalId, open: next })
+          .catch(function (e) { rtStatus(e.message + '，這次會照原本速度', true); });
+      }
+      voteAct({ action: 'setVoting', open: next }, next ? '投票開始！大螢幕 QR code 已換成投票頁' : '投票已結束')
+        .then(function (ok) {
+          btn.disabled = false;
+          if (!ok && signalId) RT.send({ type: 'cancel', id: RT.newId(), target: signalId }).catch(function () {});
+        });
     });
 
     $('tallies').addEventListener('click', function (e) {
@@ -353,7 +470,8 @@
         : '確定要在大螢幕開「' + c.label + '」的票嗎？';
       if (!confirm(msg)) return;
       b.disabled = true;
-      voteAct({ action: 'revealResult', cat: c.key }, '已開票：' + c.label + '，請看大螢幕！');
+      voteAct({ action: 'revealResult', cat: c.key }, '已開票：' + c.label + '，請看大螢幕！')
+        .then(function (ok) { if (ok && RT.ready()) showCloser(true); });
     });
 
     $('clearVotesBtn').addEventListener('click', function () {
@@ -365,7 +483,9 @@
     $('resetBtn').addEventListener('click', function () {
       var ans = prompt('這會刪除所有人的禮物資料與投票，無法復原！\n請輸入 RESET 確認：');
       if (ans !== 'RESET') return;
-      act({ action: 'reset' }, '已全部重置');
+      act({ action: 'reset' }, '已全部重置').then(function (ok) {
+        if (ok && RT.ready()) RT.send({ type: 'clear', id: RT.newId() }).catch(function () {});
+      });
     });
 
     $('loginBtn').addEventListener('click', login);
